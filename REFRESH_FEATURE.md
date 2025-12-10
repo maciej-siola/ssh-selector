@@ -69,8 +69,32 @@ The status bar now includes the `r: Refresh IP` option to indicate the feature i
 
 ## Implementation Details
 
+### Override Mechanism
+
+The application uses a smart override system:
+
+- When you refresh a host or edit its settings, only the **changed fields** are tracked as overrides
+- For SSH config hosts with overrides:
+  - The SSH command uses `-o` flags to override only the changed values
+  - Unchanged values continue to be read from your SSH config file
+  - Example: If you only refresh the IP, the command becomes: `ssh -o HostName=new-ip myserver`
+  - This ensures other SSH config options (like ForwardAgent, ServerAliveInterval, etc.) still work
+
+- For manual hosts (not from SSH config):
+  - All options are explicitly specified in the SSH command
+
+### Technical Details
+
 - The refresh happens in-memory only
 - The original SSH config file is never modified
 - The refresh can be performed multiple times
 - Each refresh executes the configured command
 - The feature works for both hosts at the root level and within folders
+- Edit mode also uses the override system - only changed fields affect the SSH command
+
+### Future: Saving to Config
+
+The override system is designed to support future functionality:
+- Saving modified hosts back to SSH config files
+- The tracked overrides will indicate which fields need to be written
+- Non-overridden fields will remain unchanged in the config file

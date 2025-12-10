@@ -6,6 +6,16 @@ use std::{
     process::Command,
 };
 
+#[derive(Clone, Debug, Default)]
+pub struct HostOverrides {
+    pub user: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub identity_file: Option<String>,
+    pub proxy_command: Option<String>,
+    pub proxy_jump: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SshHost {
     pub id: usize,
@@ -21,6 +31,7 @@ pub struct SshHost {
     pub proxy_jump: Option<String>,
     pub selector_host_refresh_command: Option<String>,
     pub config_source: ConfigSource,
+    pub overrides: HostOverrides,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +91,7 @@ impl SshHost {
             proxy_jump: None,
             selector_host_refresh_command: None,
             config_source: ConfigSource::Manual,
+            overrides: HostOverrides::default(),
         }
     }
 
@@ -115,6 +127,7 @@ impl SshHost {
             proxy_jump: proxy_jump.map(|s| s.to_string()),
             selector_host_refresh_command: selector_host_refresh_command.map(|s| s.to_string()),
             config_source: ConfigSource::SshConfig,
+            overrides: HostOverrides::default(),
         }
     }
 
@@ -133,43 +146,97 @@ impl SshHost {
     pub fn ssh_args(&self) -> Vec<String> {
         let mut args = Vec::new();
 
-        // Add port if not default
-        if let Some(port) = self.port {
-            if port != 22 {
-                args.push("-p".to_string());
-                args.push(port.to_string());
-            }
-        }
-
-        // Add identity file if specified
-        if let Some(identity_file) = &self.identity_file {
-            args.push("-i".to_string());
-            args.push(identity_file.clone());
-        }
-
-        // Add proxy command if specified
-        if let Some(proxy_command) = &self.proxy_command {
-            args.push("-o".to_string());
-            args.push(format!("ProxyCommand={}", proxy_command));
-        }
-
-        // Add proxy jump if specified
-        if let Some(proxy_jump) = &self.proxy_jump {
-            args.push("-J".to_string());
-            args.push(proxy_jump.clone());
-        }
-
-        // For SSH config entries, we can use the config name directly
         match self.config_source {
+            ConfigSource::SshConfig if self.has_overrides() => {
+                // For SSH config hosts with overrides, we need to specify overrides explicitly
+                // and use the host alias so SSH config is still read for non-overridden values
+
+                // Override user if specified
+                if let Some(user) = &self.overrides.user {
+                    args.push("-o".to_string());
+                    args.push(format!("User={}", user));
+                }
+
+                // Override hostname if specified
+                if let Some(host) = &self.overrides.host {
+                    args.push("-o".to_string());
+                    args.push(format!("HostName={}", host));
+                }
+
+                // Override port if specified
+                if let Some(port) = self.overrides.port {
+                    args.push("-o".to_string());
+                    args.push(format!("Port={}", port));
+                }
+
+                // Override identity file if specified
+                if let Some(identity_file) = &self.overrides.identity_file {
+                    args.push("-o".to_string());
+                    args.push(format!("IdentityFile={}", identity_file));
+                }
+
+                // Override proxy command if specified
+                if let Some(proxy_command) = &self.overrides.proxy_command {
+                    args.push("-o".to_string());
+                    args.push(format!("ProxyCommand={}", proxy_command));
+                }
+
+                // Override proxy jump if specified
+                if let Some(proxy_jump) = &self.overrides.proxy_jump {
+                    args.push("-o".to_string());
+                    args.push(format!("ProxyJump={}", proxy_jump));
+                }
+
+                // Use the config host alias
+                args.push(self.name.clone());
+            }
             ConfigSource::SshConfig => {
+                // No overrides, use SSH config directly
                 args.push(self.name.clone());
             }
             ConfigSource::Manual => {
+                // Manual hosts: build full command with all options
+
+                // Add port if not default
+                if let Some(port) = self.port {
+                    if port != 22 {
+                        args.push("-p".to_string());
+                        args.push(port.to_string());
+                    }
+                }
+
+                // Add identity file if specified
+                if let Some(identity_file) = &self.identity_file {
+                    args.push("-i".to_string());
+                    args.push(identity_file.clone());
+                }
+
+                // Add proxy command if specified
+                if let Some(proxy_command) = &self.proxy_command {
+                    args.push("-o".to_string());
+                    args.push(format!("ProxyCommand={}", proxy_command));
+                }
+
+                // Add proxy jump if specified
+                if let Some(proxy_jump) = &self.proxy_jump {
+                    args.push("-J".to_string());
+                    args.push(proxy_jump.clone());
+                }
+
                 args.push(self.connection_string());
             }
         }
 
         args
+    }
+
+    fn has_overrides(&self) -> bool {
+        self.overrides.user.is_some()
+            || self.overrides.host.is_some()
+            || self.overrides.port.is_some()
+            || self.overrides.identity_file.is_some()
+            || self.overrides.proxy_command.is_some()
+            || self.overrides.proxy_jump.is_some()
     }
 }
 

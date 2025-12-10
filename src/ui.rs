@@ -483,8 +483,8 @@ fn draw_entry_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
         .iter()
         .map(|entry| match entry {
             SshEntry::Folder {
-                id,
-                parent_id,
+                id: _,
+                parent_id: _,
                 name,
                 children,
             } => {
@@ -498,17 +498,6 @@ fn draw_entry_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
                     ),
                     Span::styled(
                         format!(" ({} items)", children.len()),
-                        Style::default().fg(Color::Gray),
-                    ),
-                    Span::styled(
-                        format!(
-                            " Id: {}, Parent Id: {}",
-                            id,
-                            match parent_id {
-                                Some(i) => i.to_string(),
-                                None => "None".to_string(),
-                            }
-                        ),
                         Style::default().fg(Color::Gray),
                     ),
                 ])];
@@ -526,17 +515,6 @@ fn draw_entry_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
                     ),
                     Span::styled(
                         format!("({})", host.connection_string()),
-                        Style::default().fg(Color::Gray),
-                    ),
-                    Span::styled(
-                        format!(
-                            " Id: {}, Parent Id: {}",
-                            host.id,
-                            match host.parent_id {
-                                Some(i) => i.to_string(),
-                                None => "None".to_string(),
-                            }
-                        ),
                         Style::default().fg(Color::Gray),
                     ),
                 ])];
@@ -576,9 +554,8 @@ fn draw_entry_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
         )
         .highlight_style(
             Style::default()
-                .bg(Color::Blue)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
+                .add_modifier(Modifier::BOLD)
+                .add_modifier(Modifier::REVERSED),
         )
         .highlight_symbol("► ");
 
@@ -593,7 +570,7 @@ fn draw_parent_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
         .map(|entry| {
             match entry {
                 SshEntry::Folder {
-                    id,
+                    id: _,
                     parent_id: _,
                     name,
                     children,
@@ -610,7 +587,6 @@ fn draw_parent_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
                             format!(" ({} items)", children.len()),
                             Style::default().fg(Color::Gray),
                         ),
-                        Span::styled(format!(" Id: {}", id), Style::default().fg(Color::Gray)),
                     ])];
 
                     ListItem::new(lines).style(Style::default().fg(Color::White))
@@ -678,8 +654,6 @@ fn draw_parent_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
         )
         .highlight_style(
             Style::default()
-                .bg(Color::Blue)
-                .fg(Color::White)
                 .add_modifier(Modifier::BOLD),
         )
         .highlight_symbol("► ");

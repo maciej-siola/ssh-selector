@@ -34,6 +34,7 @@ impl EditableHost {
 
     pub fn to_ssh_host(&self) -> SshHost {
         let mut host = self.original.clone();
+        // Update visible values from the form
         host.name = self.name.clone();
         host.user = self.user.clone();
         host.host = self.host.clone();
@@ -58,6 +59,61 @@ impl EditableHost {
         } else {
             Some(self.description.clone())
         };
+
+        // Compute overrides: only set overrides for values that differ from the original
+        // User
+        if self.user != self.original.user {
+            host.overrides.user = Some(self.user.clone());
+        } else {
+            host.overrides.user = None;
+        }
+        // Hostname/IP
+        if self.host != self.original.host {
+            host.overrides.host = Some(self.host.clone());
+        } else {
+            host.overrides.host = None;
+        }
+        // Port
+        let new_port: Option<u16> = self.port.parse().ok();
+        if new_port != self.original.port {
+            host.overrides.port = new_port;
+        } else {
+            host.overrides.port = None;
+        }
+        // Identity file
+        let new_identity = if self.identity_file.is_empty() {
+            None
+        } else {
+            Some(self.identity_file.clone())
+        };
+        if new_identity != self.original.identity_file {
+            host.overrides.identity_file = new_identity;
+        } else {
+            host.overrides.identity_file = None;
+        }
+        // ProxyCommand
+        let new_proxy_cmd = if self.proxy_command.is_empty() {
+            None
+        } else {
+            Some(self.proxy_command.clone())
+        };
+        if new_proxy_cmd != self.original.proxy_command {
+            host.overrides.proxy_command = new_proxy_cmd;
+        } else {
+            host.overrides.proxy_command = None;
+        }
+        // ProxyJump
+        let new_proxy_jump = if self.proxy_jump.is_empty() {
+            None
+        } else {
+            Some(self.proxy_jump.clone())
+        };
+        if new_proxy_jump != self.original.proxy_jump {
+            host.overrides.proxy_jump = new_proxy_jump;
+        } else {
+            host.overrides.proxy_jump = None;
+        }
+
         host
     }
 }
@@ -445,7 +501,6 @@ impl App {
 
         Ok(new_address)
     }
-
     fn update_host_address(&mut self, new_address: &str) -> Result<(), Box<dyn Error>> {
         let selected_index = self.list_state.selected().ok_or("No item selected")?;
 
@@ -469,6 +524,8 @@ impl App {
         // Update the selected host
         if let Some(SshEntry::Host(host)) = current.get_mut(selected_index) {
             host.host = new_address.to_string();
+            // Ensure the connection uses the refreshed address even for SSH-config hosts
+            host.overrides.host = Some(new_address.to_string());
             Ok(())
         } else {
             Err("Selected entry is not a host".into())
