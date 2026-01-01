@@ -11,7 +11,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
 };
-use std::io;
+use std::time::Duration;
 
 use crate::app::{App, EditField};
 use crate::ssh::{ConfigSource, SshEntry};
@@ -19,7 +19,10 @@ use crate::ssh::{ConfigSource, SshEntry};
 pub fn run_ui<B: Backend + std::io::Write>(
     terminal: &mut Terminal<B>,
     mut app: App,
-) -> io::Result<()> {
+) -> Result<(), Box<dyn std::error::Error>>
+where
+    B::Error: 'static,
+{
     loop {
         terminal.draw(|f| draw_ui(f, &mut app))?;
 
@@ -169,16 +172,47 @@ pub fn run_ui<B: Backend + std::io::Write>(
                         KeyCode::Char('r') | KeyCode::Char('R') => {
                             if app.selected_host().is_some() {
                                 // Refresh host address
-                                match app.refresh_selected_host() {
-                                    Ok(_new_address) => {
-                                        // Show success message in status or similar
-                                        // For now, we'll just update the host in memory
-                                        // The UI will reflect the change on next render
+                                app.show_host_refresh_window = true;
+
+                                app.refresh_started = false;
+
+                                loop {
+                                    terminal.draw(|f| draw_ui(f, &mut app))?;
+
+                                    if !event::poll(Duration::from_millis(100))?
+                                        && app.refresh_started
+                                    {
+                                        match app.refresh_selected_host() {
+                                            Ok(_new_address) => {
+                                                app.show_host_refresh_window = false;
+                                                app.refresh_started = false;
+                                                terminal.draw(|f| draw_ui(f, &mut app))?;
+                                                break;
+                                            }
+                                            Err(_e) => {
+                                                // If there's an error, we could show it in the UI
+                                                // For now, we'll just ignore silently
+                                                // Consider adding a status message field to App
+                                            }
+                                        }
                                     }
-                                    Err(_e) => {
-                                        // If there's an error, we could show it in the UI
-                                        // For now, we'll just ignore silently
-                                        // Consider adding a status message field to App
+
+                                    if let Event::Key(key) = event::read()? {
+                                        match key.code {
+                                            KeyCode::Enter => {
+                                                if !app.refresh_started {
+                                                    app.refresh_selected_host().expect(
+                                                        "Error starting the host refresh command",
+                                                    );
+                                                    app.refresh_started = true;
+                                                }
+                                            }
+                                            KeyCode::Esc => {
+                                                app.show_host_refresh_window = false;
+                                                break;
+                                            }
+                                            _ => {}
+                                        }
                                     }
                                 }
                             }
@@ -213,6 +247,10 @@ fn draw_normal_ui(f: &mut Frame, app: &mut App) {
     draw_title(f, app, chunks[0]);
     draw_main_content(f, app, chunks[1]);
     draw_status_bar(f, app, chunks[2]);
+
+    if app.show_host_refresh_window {
+        draw_host_refresh_window(f, app);
+    }
 
     if app.show_help {
         draw_help_popup(f);
@@ -483,8 +521,8 @@ fn draw_entry_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
         .iter()
         .map(|entry| match entry {
             SshEntry::Folder {
-                id: _,
-                parent_id: _,
+                _id: _,
+                _parent_id: _,
                 name,
                 children,
             } => {
@@ -570,8 +608,8 @@ fn draw_parent_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
         .map(|entry| {
             match entry {
                 SshEntry::Folder {
-                    id: _,
-                    parent_id: _,
+                    _id: _,
+                    _parent_id: _,
                     name,
                     children,
                 } => {
@@ -652,10 +690,7 @@ fn draw_parent_list(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
                 .title(list_title)
                 .style(Style::default().fg(Color::White)),
         )
-        .highlight_style(
-            Style::default()
-                .add_modifier(Modifier::BOLD),
-        )
+        .highlight_style(Style::default().add_modifier(Modifier::BOLD))
         .highlight_symbol("► ");
 
     f.render_widget(entries_list, area);
@@ -816,8 +851,8 @@ fn draw_details_panel(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
             f.render_widget(details_paragraph, area);
         }
         Some(SshEntry::Folder {
-            id: _,
-            parent_id: _,
+            _id: _,
+            _parent_id: _,
             name,
             children,
         }) => {
@@ -897,6 +932,75 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                 .style(Style::default().fg(Color::White)),
         );
     f.render_widget(status, area);
+}
+
+fn draw_host_refresh_window(f: &mut Frame, app: &App) {
+    let popup_area = centered_rect(80, 70, f.area());
+    f.render_widget(Clear, popup_area);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .margin(1)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(0),
+            Constraint::Length(3),
+        ])
+        .split(popup_area);
+
+    let title_bar = Paragraph::new(format!(
+        "Host refresh script - {}",
+        if app.refresh_started {
+            "Running"
+        } else {
+            "Pending confirmation"
+        }
+    ))
+    .style(
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+    )
+    .alignment(Alignment::Center)
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .style(Style::default().fg(Color::White)),
+    );
+
+    let script_area = Paragraph::new(format!(
+        "{}",
+        if let SshEntry::Host(h) = app.selected_entry().unwrap().clone() {
+            h.selector_host_refresh_command
+                .unwrap_or("No code to execute".to_string())
+        } else {
+            "".to_string()
+        }
+    ))
+    .style(
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+    )
+    .alignment(Alignment::Left)
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .style(Style::default().fg(Color::White)),
+    );
+
+    let help_area = Paragraph::new("Enter: Run script | ESC: Cancel")
+        .style(Style::default().fg(Color::White))
+        .alignment(Alignment::Center)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .style(Style::default().fg(Color::White)),
+        );
+
+    f.render_widget(title_bar, chunks[0]);
+    f.render_widget(script_area, chunks[1]);
+    f.render_widget(help_area, chunks[2]);
 }
 
 fn draw_help_popup(f: &mut Frame) {

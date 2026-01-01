@@ -1,5 +1,6 @@
 use ratatui::widgets::ListState;
 use std::error::Error;
+use std::process::Child;
 
 use crate::ssh::{SshEntry, SshHost, load_ssh_entries, start_ssh_session};
 use crate::utils::copy_to_clipboard;
@@ -141,6 +142,9 @@ pub struct App {
     pub editable_host: Option<EditableHost>,
     pub edit_field: EditField,
     pub edit_cursor: usize,
+    pub show_host_refresh_window: bool,
+    pub host_refresh_process: Option<Child>,
+    pub refresh_started: bool,
 }
 
 impl App {
@@ -162,6 +166,9 @@ impl App {
             editable_host: None,
             edit_field: EditField::Name,
             edit_cursor: 0,
+            show_host_refresh_window: false,
+            host_refresh_process: None,
+            refresh_started: false,
         }
     }
 
@@ -484,22 +491,32 @@ impl App {
         }
     }
 
-    pub fn refresh_selected_host(&mut self) -> Result<String, Box<dyn Error>> {
-        // Get the selected host
-        let selected_host = self.selected_host().ok_or("No host selected")?;
+    pub fn refresh_selected_host(&mut self) -> Result<Option<String>, Box<dyn Error>> {
+        match self.host_refresh_process.as_mut() {
+            Some(mut child) => match crate::ssh::refresh_host_address_poll(&mut child) {
+                Ok(Some(new_address)) => {
+                    self.update_host_address(&new_address)?;
 
-        // Check if refresh command is available
-        if selected_host.selector_host_refresh_command.is_none() {
-            return Err("No refresh command configured for this host".into());
+                    Ok(Some(new_address))
+                }
+                Ok(result) => Ok(result),
+                Err(error) => Err(error),
+            },
+            None => {
+                let selected_host = self.selected_host().ok_or("No host selected")?;
+
+                // Check if refresh command is available
+                if selected_host.selector_host_refresh_command.is_none() {
+                    return Err("No refresh command configured for this host".into());
+                }
+
+                // Execute the refresh command
+                let child = crate::ssh::refresh_host_address_start(selected_host)?;
+                self.host_refresh_process = Some(child);
+
+                Ok(None)
+            }
         }
-
-        // Execute the refresh command
-        let new_address = crate::ssh::refresh_host_address(selected_host)?;
-
-        // Update the host in-memory
-        self.update_host_address(&new_address)?;
-
-        Ok(new_address)
     }
     fn update_host_address(&mut self, new_address: &str) -> Result<(), Box<dyn Error>> {
         let selected_index = self.list_state.selected().ok_or("No item selected")?;

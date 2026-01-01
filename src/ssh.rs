@@ -2,8 +2,9 @@ use std::{
     collections::HashMap,
     error::Error,
     fs,
+    io::Read,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command, Stdio},
 };
 
 #[derive(Clone, Debug, Default)]
@@ -18,8 +19,8 @@ pub struct HostOverrides {
 
 #[derive(Clone, Debug)]
 pub struct SshHost {
-    pub id: usize,
-    pub parent_id: Option<usize>,
+    pub _id: usize,
+    pub _parent_id: Option<usize>,
     pub name: String,
     pub user: String,
     pub host: String,
@@ -44,8 +45,8 @@ pub enum ConfigSource {
 pub enum SshEntry {
     Host(SshHost),
     Folder {
-        id: usize,
-        parent_id: Option<usize>,
+        _id: usize,
+        _parent_id: Option<usize>,
         name: String,
         children: Vec<SshEntry>,
     },
@@ -78,8 +79,8 @@ impl SshHost {
         description: Option<&str>,
     ) -> Self {
         Self {
-            id,
-            parent_id,
+            _id: id,
+            _parent_id: parent_id,
             name: name.to_string(),
             user: user.to_string(),
             host: host.to_string(),
@@ -114,8 +115,8 @@ impl SshHost {
         let tags = Vec::new();
 
         Self {
-            id,
-            parent_id,
+            _id: id,
+            _parent_id: parent_id,
             name: name.to_string(),
             user: user.to_string(),
             host: hostname.to_string(),
@@ -453,8 +454,8 @@ fn handle_include(
     // Only create folder if there are entries
     if !folder_entries.is_empty() {
         entries.push(SshEntry::Folder {
-            id: current_id,
-            parent_id,
+            _id: current_id,
+            _parent_id: parent_id,
             name: folder_name,
             children: folder_entries,
         });
@@ -517,8 +518,8 @@ fn expand_tilde(path: &str) -> String {
 fn get_example_entries() -> Vec<SshEntry> {
     vec![
         SshEntry::Folder {
-            id: 0,
-            parent_id: None,
+            _id: 0,
+            _parent_id: None,
             name: "Production".to_string(),
             children: vec![
                 SshEntry::Host(
@@ -548,8 +549,8 @@ fn get_example_entries() -> Vec<SshEntry> {
             ],
         },
         SshEntry::Folder {
-            id: 3,
-            parent_id: None,
+            _id: 3,
+            _parent_id: None,
             name: "Development".to_string(),
             children: vec![
                 SshEntry::Host(
@@ -621,36 +622,50 @@ pub fn start_ssh_session(host: &SshHost) -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// Execute the host refresh command to get updated IP/hostname
-pub fn refresh_host_address(host: &SshHost) -> Result<String, Box<dyn Error>> {
+pub fn refresh_host_address_start(host: &SshHost) -> Result<Child, Box<dyn Error>> {
     let refresh_command = host
         .selector_host_refresh_command
         .as_ref()
         .ok_or("No refresh command configured for this host")?;
 
-    // Parse the command - we need to handle both simple commands and those with arguments
     let parts: Vec<&str> = refresh_command.split_whitespace().collect();
     if parts.is_empty() {
         return Err("Refresh command is empty".into());
     }
 
-    let mut cmd = Command::new(parts[0]);
-    if parts.len() > 1 {
-        cmd.args(&parts[1..]);
+    let child = Command::new(parts[0])
+        .args(&parts[1..])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+
+    Ok(child)
+}
+
+pub fn refresh_host_address_poll(child: &mut Child) -> Result<Option<String>, Box<dyn Error>> {
+    match child.try_wait()? {
+        None => Ok(None),
+
+        Some(status) => {
+            if !status.success() {
+                let mut stderr = String::new();
+                if let Some(mut out) = child.stderr.take() {
+                    out.read_to_string(&mut stderr)?;
+                }
+                return Err(format!("Refresh command failed: {}", stderr).into());
+            }
+
+            let mut stdout = String::new();
+            if let Some(mut out) = child.stdout.take() {
+                out.read_to_string(&mut stdout)?;
+            }
+
+            let new_address = stdout.trim().to_string();
+            if new_address.is_empty() {
+                return Err("Refresh command returned empty result".into());
+            }
+
+            Ok(Some(new_address))
+        }
     }
-
-    let output = cmd.output()?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Refresh command failed: {}", stderr).into());
-    }
-
-    let new_address = String::from_utf8(output.stdout)?.trim().to_string();
-
-    if new_address.is_empty() {
-        return Err("Refresh command returned empty result".into());
-    }
-
-    Ok(new_address)
 }
